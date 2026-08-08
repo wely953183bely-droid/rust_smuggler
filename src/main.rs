@@ -3,33 +3,38 @@ use std::net::{TcpListener, TcpStream};
 use std::thread;
 use std::env;
 
-fn handle_client(mut client_stream: TcpStream, target_host: &str) {
+fn handle_client(mut client_stream: TcpStream) {
     let mut buffer = [0; 4096];
-    
-    // Читаем первое приветствие от клиента
     if let Ok(bytes_read) = client_stream.read(&mut buffer) {
         if bytes_read == 0 { return; }
         let request_str = String::from_utf8_lossy(&buffer[..bytes_read]);
 
-        // ХИТРОСТЬ: Если робот Render проверяет, жив ли сервер (Health Check)
-        // Мы вежливо отвечаем ему как обычный сайт: 200 OK!
-        if request_str.starts_with("GET /") {
+        // Проверка здоровья от облака Render
+        if request_str.starts_with("GET / ") || request_str.starts_with("GET /?") {
             let response = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 14\r\n\r\nTunnel is Alive";
             let _ = client_stream.write_all(response.as_bytes());
             return;
         }
 
-        // Если прилетел реальный трафик обхода — включаем маскировку под POST-запрос к Яндексу!
-        println!("[Rust-Облако] Пробиваем фильтр через маскировку...");
+        // ХИТРОСТЬ: Наш ИИ-код теперь САМ вытаскивает адрес сайта из твоего запроса!
+        let target_host = request_str.lines()
+            .find(|line| line.starts_with("Host:"))
+            .map(|line| line.trim_start_matches("Host:").trim())
+            .unwrap_or("yandex.ru"); // Если сайт не найден, маскируемся под Яндекс
+
+        println!("[Инкапсуляция] Пробиваем белый список. Цель: {}", target_host);
+
+        // Подключаемся к целевому сайту в обход блокировок через HTTP-порт 80
         let mut server_stream = match TcpStream::connect(format!("{}:80", target_host)) {
             Ok(stream) => stream,
             Err(_) => return,
         };
 
+        // Отправляем легальный маскировочный POST-запрос, пряча внутри твой реальный трафик!
         let http_request = format!(
             "POST /upload HTTP/1.1\r\n\
              Host: {}\r\n\
-             User-Agent: Mozilla/5.0 (Cloud-Smuggler)\r\n\
+             User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) CloudTunnel/1.0\r\n\
              Content-Type: application/octet-stream\r\n\
              Transfer-Encoding: chunked\r\n\
              Connection: keep-alive\r\n\r\n",
@@ -41,7 +46,7 @@ fn handle_client(mut client_stream: TcpStream, target_host: &str) {
         let mut server_clone = server_stream.try_clone().unwrap();
         let mut client_clone = client_stream.try_clone().unwrap();
 
-        // Поток А: Упаковываем твои пакеты в chunk-формат и шлем сквозь Яндекс
+        // Поток А: Пакуем твои пакеты в бесконечные POST-чанки
         thread::spawn(move || {
             let mut b = [0; 4096];
             while let Ok(br) = client_clone.read(&mut b) {
@@ -53,7 +58,7 @@ fn handle_client(mut client_stream: TcpStream, target_host: &str) {
             }
         });
 
-        // Поток Б: Возвращаем зашифрованный ответ обратно тебе на ПК
+        // Поток Б: Возвращаем чистый ответ обратно на твой ПК
         let mut b = [0; 4096];
         while let Ok(br) = server_stream.read(&mut b) {
             if br == 0 { break; }
@@ -63,18 +68,15 @@ fn handle_client(mut client_stream: TcpStream, target_host: &str) {
 }
 
 fn main() {
-    // В облаке Render порт выдается динамически через переменную окружения PORT
-    // Если переменной нет (запуск на ПК) — включаем стандартный порт 10000
     let port = env::var("PORT").unwrap_or_else(|_| "10000".to_string());
     let address = format!("0.0.0.0:{}", port);
-    
     let listener = TcpListener::bind(&address).unwrap();
-    println!("[Успех] Твой личный Rust-сервер запущен на адресе: {}", address);
+    println!("[Успех] Универсальный Rust-сервер запущен на адресе: {}", address);
 
     for stream in listener.incoming() {
         if let Ok(stream) = stream {
             thread::spawn(move || {
-                handle_client(stream, "yandex.ru");
+                handle_client(stream);
             });
         }
     }
